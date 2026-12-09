@@ -4,6 +4,10 @@
 
 为支持的 FVP 视觉小说增加历史文本回跳，每作最多保留 64 个回跳点。补丁复用游戏的存读档功能，修改本地 HCB，并在安装前校验脚本版本和备份。卸载会恢复原脚本。
 
+## pre-1.10 引擎层预发行版
+
+《星空的记忆 HD》《星空的记忆 EH HD》《五彩斑斓的世界 HD》可通过汉化启动脚本使用 F7 回跳。此版本在独立副本中安装，最多保留 64 个回跳点。[安装说明与源码](engine-rewind/README.md) · [预发行版下载](https://github.com/NovaJack-debug/fvp-text-jump/releases/tag/pre-1.10)
+
 ## 下载与使用
 
 从 [Releases](../../releases) 下载统一管理器或对应游戏的独立补丁。ZIP 文件名在下列名称后附加发行版本号。版本记录见[更新日志](CHANGELOG.md)。

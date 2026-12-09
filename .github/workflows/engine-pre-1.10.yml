@@ -1,0 +1,36 @@
+name: Publish engine rewind pre-1.10
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/engine-pre-1.10.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build three adapters and portable package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install ziglang==0.14.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $zig = python -c "import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent / 'zig.exe')"
+          $runtime = Join-Path $env:RUNNER_TEMP 'rewind-runtime'
+          $archive = Join-Path $env:RUNNER_TEMP 'python-embed.zip'
+          Invoke-WebRequest https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-win32.zip -OutFile $archive
+          Expand-Archive $archive $runtime
+          python engine-rewind/build_release.py $zig $runtime fvp-engine-rewind-pre-1.10.zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive fvp-engine-rewind-pre-1.10.zip "$env:RUNNER_TEMP/rewind-test"
+          & "$env:RUNNER_TEMP/rewind-test/hoshimemo-rewind/runtime/python.exe" "$env:RUNNER_TEMP/rewind-test/hoshimemo-engine-rewind/engine_lab.py" --help
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create pre-1.10 fvp-engine-rewind-pre-1.10.zip --target ${{ github.sha }} --prerelease --title "pre-1.10 · 三作引擎层文本回跳" --notes-file engine-rewind/README.md
