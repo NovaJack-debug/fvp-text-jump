@@ -42,3 +42,7 @@ DLL 调用引擎的图元命中检测，识别五个可见行以及两组图标�
 普通存档写入前记录旧内容摘要。文件关闭后等待快照队列提交，将新存档 SHA-256、快照序列、标签和 100 项历史环绑定一起保存。SQLite 事务提交关联关系和共享块，覆盖或删除槽位时回收独占块。独立的 256 MiB 预算按整份存档历史淘汰。重启后在普通读档完成时按摘要重新装入工作库，恢复 F7 索引和行绑定。备份时同时保留游戏存档和 .rwbench/history.sqlite3。
 
 [存档历史实现](../engine-rewind/hoshimemo-engine-rewind/save_history.py) · [跨进程回归测试](../engine-rewind/hoshimemo-engine-rewind/test_save_history.py)
+
+## 1.10 单文件管理器
+
+CMD 在临时目录展开内置 Python 运行时、编译后的管理模块和五作 DLL，并核对内置载荷摘要。安装时根据游戏 EXE 选择配置，校验脚本和汉化组件，将原文件备份、文件摘要及启动服务放入游戏目录的 `.fvp-text-jump`。随后逐个原子替换引擎 EXE、RWBench.dll 和汉化启动脚本。卸载前先核对当前文件及备份摘要；遇到外部改动会保留现场。存档与历史库位于管理器备份目录之外。旧 ZIP 仍使用独立游戏副本。[管理器实现](../engine-rewind/player.py) · [玩家包构建](../engine-rewind/build_player.py)

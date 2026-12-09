@@ -11,12 +11,14 @@
 1. **会移动挂接位置的汉化仍需单独适配。**
 2. **《星辰恋曲的白色永恒》HD 和 FHD（含 Finale）尚未适配 1.10 引擎版。请自行完成适配并构建，或等待后续适配。**
 
-## 安装或更新
+## 安装、启动与卸载
 
-1. 下载正式附件，完整解压到游戏目录之外的新文件夹，预留一份游戏副本的空间。升级旧测试版时也使用新文件夹。
-2. 双击 `Install.cmd`，选择已能通过 `_StartGameZH.bat` 显示中文的原游戏目录。安装器校验文件并创建独立副本。
-3. 双击安装完成时显示的副本内 `_StartGameZH.bat`。游玩期间保持控制台开启，退出游戏后关闭控制台。
-4. 游玩时在内存中回跳，普通存档会关联当时保留的历史。退出再启动后，读入相应普通存档可恢复 F7 列表和历史行绑定。备份时请先退出游戏和控制台，一并保存普通存档及同一副本内的 game/.rwbench/history.sqlite3。
+[下载单文件管理器 FVP-Text-Jump.cmd](https://github.com/NovaJack-debug/fvp-text-jump/releases/download/1.10/FVP-Text-Jump.cmd)。管理器自带运行时，直接使用原目录的游戏资源。
+
+1. 退出游戏。将 CMD 放在游戏 EXE 旁，双击后选 **1 自动安装**。也可以从其他位置运行 CMD，选 **2 手动安装** 并输入游戏目录。
+2. 继续用游戏目录里的 `_StartGameZH.bat` 进入游戏。游玩期间保留控制台，退出游戏后再关闭。
+3. 卸载时关闭游戏和控制台，运行管理器选 **3 手动卸载**。管理器按备份恢复原文件，保留普通存档和 `.rwbench/history.sqlite3`。
+4. 从旧 ZIP 副本版迁移时，请选择原始汉化游戏目录安装。旧副本的存档和回跳数据库可继续保存在旧目录。Release 中的 ZIP 供需要旧副本安装方式的用户使用。
 
 ## 普通存档关联历史
 
@@ -38,6 +40,7 @@
 
 ```powershell
 python engine-rewind/build_release.py <zig.exe路径> <嵌入式Python目录> fvp-engine-rewind-1.10.zip
+py -3.12 engine-rewind/build_player.py fvp-engine-rewind-1.10.zip FVP-Text-Jump.cmd
 ```
 
 欢迎针对引擎版本向 main 提交 PR，HCB 修改请以 hcb 为目标分支。反馈点击问题时请附上作品、汉化版本、操作步骤，以及通过正文还是 F7 回跳。补丁代码采用 MIT 许可证。

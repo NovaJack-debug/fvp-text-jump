@@ -32,11 +32,22 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/rewind-test/hoshimemo-rewind/runtime/python.exe" "$env:RUNNER_TEMP/rewind-test/hoshimemo-engine-rewind/test_save_history.py"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python engine-rewind/build_player.py fvp-engine-rewind-1.10.zip FVP-Text-Jump.cmd
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmd /d /c "echo 0| FVP-Text-Jump.cmd"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Publish stable release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          gh release create 1.10 fvp-engine-rewind-1.10.zip --target "${{ github.sha }}" --latest --title "1.10 · 五作引擎层文本回跳正式版" --notes-file engine-rewind/README.md
+          gh release upload 1.10 FVP-Text-Jump.cmd --clobber
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git fetch origin refs/tags/1.10
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $previous = git rev-parse FETCH_HEAD
+          git push "--force-with-lease=refs/tags/1.10:${previous}" origin "HEAD:refs/tags/1.10"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release edit 1.10 --latest --title "1.10 · 五作引擎层文本回跳正式版" --notes-file engine-rewind/README.md
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
