@@ -181,6 +181,8 @@ def main():
 
 
 if __name__=="__main__":
+    if not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8")
     try: main()
     except (OSError, ValueError, KeyError) as exc:
         print("操作未完成：",exc)
