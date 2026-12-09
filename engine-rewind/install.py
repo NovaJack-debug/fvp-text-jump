@@ -7,6 +7,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "hoshimemo-engine-rewind"))
+from script_layout import accepts_script
 from engine_lab import PROFILES, baseline, digest, validate
 
 
@@ -23,7 +24,7 @@ def install(source):
     scripts = {}
     for name, expected in profile.scripts.items():
         options = [source / name, source / (name + ".fvp-jump.original")]
-        scripts[name] = next((p for p in options if p.is_file() and digest(p) == expected), None)
+        scripts[name] = next((p for p in options if p.is_file() and accepts_script(p, name, expected)), None)
         if scripts[name] is None:
             raise ValueError(f"无法识别脚本版本：{name}")
     if digest(source / profile.executable) != profile.executable_hash:

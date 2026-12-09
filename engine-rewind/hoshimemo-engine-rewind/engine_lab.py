@@ -20,6 +20,7 @@ sys.path[:0] = [str(LAB), str(REFERENCE)]
 import launch_lab
 from prepare_game import PINNED_EXE, STDCALL, SWAPS, edition_imports, fix_bridge_forwarders
 from rewind_store import RewindStore
+from script_layout import accepts_script
 from save_history import SaveHistory
 import sqlite3
 
@@ -92,7 +93,10 @@ def baseline(profile):
         if path.is_symlink() or path.is_junction():
             raise ValueError(f"Unexpected linked file or directory: {path}")
         launch_lab.validate_local(path)
-    expected_files = dict(profile.scripts)
+    for name, expected in profile.scripts.items():
+        if not accepts_script(game / name, name, expected):
+            raise ValueError(f"Incompatible history script layout: {name}")
+    expected_files = {}
     for name in ("FVPKernel.dll", "FVPLoaderGui.exe"):
         expected_files[name] = launch_lab.PINNED_FILES[name]
     for name, expected in expected_files.items():
