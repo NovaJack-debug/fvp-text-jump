@@ -8,6 +8,8 @@
 
 《星空的记忆 HD》《星空的记忆 EH HD》《五彩斑斓的世界 HD》可通过汉化启动脚本使用 F7 回跳。此版本在独立副本中安装，最多保留 64 个回跳点。[安装说明与源码](engine-rewind/README.md) · [预发行版下载](https://github.com/NovaJack-debug/fvp-text-jump/releases/tag/pre-1.10)
 
+HCB 源码构建支持在《星空的记忆 HD》和《星空的记忆 EH HD》的指定脚本版本中，点击行首头像或扩音器重播语音，点击台词回跳。构建时按原始脚本 SHA-256 启用图标识别。现有预置差分仍使用中线分流，引擎层版本继续使用 F7。
+
 ## 下载与使用
 
 从 [Releases](../../releases) 下载统一管理器或对应游戏的独立补丁。ZIP 文件名在下列名称后附加发行版本号。版本记录见[更新日志](CHANGELOG.md)。
