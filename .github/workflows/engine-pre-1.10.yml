@@ -2,7 +2,7 @@ name: Publish engine rewind pre-1.10
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/engine-pre-1.10.yml']
+    paths: ['.github/workflows/engine-pre-1.10.yml', 'engine-rewind/hoshimemo-engine-rewind/test_save_history.py']
   workflow_dispatch:
 permissions:
   contents: write

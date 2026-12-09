@@ -42,7 +42,7 @@ def phase(game, read):
 
 if __name__ == "__main__":
     if len(sys.argv)>1:
-        phase(Path(sys.argv[1]),sys.argv[2]=="load")
+        phase(Path(sys.argv[1]).resolve(),sys.argv[2]=="load")
     else:
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp)
