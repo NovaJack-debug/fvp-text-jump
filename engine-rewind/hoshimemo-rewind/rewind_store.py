@@ -25,7 +25,7 @@ def chunks(data):
 
 class RewindStore:
     def __init__(self, path, count_limit=64, byte_limit=32 * 1024 * 1024):
-        if not 1 <= count_limit <= 64 or byte_limit < 32 * 1024:
+        if (count_limit is not None and not 1 <= count_limit <= 64) or byte_limit < 32 * 1024:
             raise ValueError("Invalid rewind limits")
         self.count_limit = count_limit
         self.byte_limit = byte_limit
@@ -73,14 +73,14 @@ class RewindStore:
             pages, = self.db.execute("PRAGMA page_count").fetchone()
             reusable, = self.db.execute("PRAGMA freelist_count").fetchone()
             page_size, = self.db.execute("PRAGMA page_size").fetchone()
-            if not stats["points"] or (stats["points"] <= self.count_limit and
-                    max((pages - reusable) * page_size, stats["payload_bytes"]) <= self.byte_limit):
+            if not stats["points"] or ((self.count_limit is None or stats["points"] <= self.count_limit) and
+                    max((pages - reusable) * page_size, stats["payload_bytes"]) + (384 * stats["points"] if self.count_limit is None else 0) <= self.byte_limit):
                 break
             oldest = self.db.execute("SELECT id,layout FROM points ORDER BY id LIMIT 1").fetchone()
             self.remove(*oldest)
 
     def put(self, slot, snapshot):
-        if not 600 <= slot <= 663 or not snapshot:
+        if not snapshot or not (0 < slot <= 0xffffffff if self.count_limit is None else 600 <= slot <= 663):
             raise ValueError("Only native rewind slots accept snapshots")
         data = {}
         layout = []

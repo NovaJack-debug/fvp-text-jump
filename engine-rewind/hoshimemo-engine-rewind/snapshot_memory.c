@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include "snapshot_memory.h"
 #include <stdint.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -12,23 +13,24 @@ typedef struct {
     unsigned char bytes[];
 } Blob;
 
-typedef struct {
+typedef struct Slot {
     unsigned tag;
-    DWORD size;
+    wchar_t label[144];
     Blob *raw;
+    struct Slot *older, *newer;
 } Slot;
 
 static SRWLOCK lock = SRWLOCK_INIT;
 static INIT_ONCE initialized = INIT_ONCE_STATIC_INIT;
 static char pipe_name[MAX_PATH];
 static HANDLE changed;
-static Slot slots[SNAPSHOT_COUNT];
+static Slot *first, *last;
 static unsigned next_tag;
 static size_t queued_bytes;
-static uint64_t discard_mask;
+static unsigned truncate_after;
 
 static Blob *prepared;
-static unsigned prepared_index;
+
 static Blob *opened;
 static HANDLE opened_handle;
 static DWORD cursor;
@@ -78,52 +80,31 @@ static BOOL read_message(HANDLE pipe, void *message, DWORD length) {
     return ReadFile(pipe, message, length, &read, NULL) && read == length;
 }
 
-static BOOL compress_slot(unsigned index, unsigned tag, const Blob *blob, uint64_t *live) {
-    HANDLE pipe = open_transport();
-    if (pipe == INVALID_HANDLE_VALUE) return FALSE;
-    char request[40];
-    int size = snprintf(request, sizeof request, "W %u %u", STORE_FIRST + index, tag);
-    BOOL ok = send_message(pipe, request, size) && send_message(pipe, blob->bytes, blob->size) &&
-              read_message(pipe, live, sizeof *live);
-    CloseHandle(pipe);
-    return ok;
+static Slot *find_tag(unsigned tag) {
+    for (Slot *s = last; s && s->tag >= tag; s = s->older)
+        if (s->tag == tag) return s;
+    return NULL;
 }
 
-static void discard_slots(uint64_t mask) {
-    HANDLE pipe = open_transport();
-    if (pipe == INVALID_HANDLE_VALUE) return;
-    char request[24];
-    int size = snprintf(request, sizeof request, "D %016llx", (unsigned long long)mask);
-    unsigned char ack;
-    if (send_message(pipe, request, size)) read_message(pipe, &ack, 1);
-    CloseHandle(pipe);
+static void unlink_slot(Slot *s) {
+    if (s->older) s->older->newer = s->newer;
+    else first = s->newer;
+    if (s->newer) s->newer->older = s->older;
+    else last = s->older;
+    clear_raw(s);
+    HeapFree(GetProcessHeap(), 0, s);
 }
 
-static Blob *restore_slot(unsigned index, unsigned tag) {
-    HANDLE pipe = open_transport();
-    if (pipe == INVALID_HANDLE_VALUE) return NULL;
-    char request[40];
-    int size = snprintf(request, sizeof request, "R %u %u", STORE_FIRST + index, tag);
-    DWORD length = 0;
-    Blob *blob = NULL;
-    if (send_message(pipe, request, size) && read_message(pipe, &length, sizeof length)) {
-        blob = new_blob(length);
-        if (blob && !read_message(pipe, blob->bytes, length)) {
-            release_blob(blob);
-            blob = NULL;
-        }
-    }
-    CloseHandle(pipe);
-    return blob;
+static Slot *oldest_pending(void) {
+    for (Slot *s = first; s; s = s->newer)
+        if (s->raw) return s;
+    return NULL;
 }
 
-// Caller holds the lock. A slot keeps its raw bytes until the background write completes.
-static unsigned oldest_pending(void) {
-    unsigned oldest = SNAPSHOT_COUNT;
-    for (unsigned i = 0; i < SNAPSHOT_COUNT; ++i) {
-        if (slots[i].raw && (oldest == SNAPSHOT_COUNT || slots[i].tag < slots[oldest].tag)) oldest = i;
-    }
-    return oldest;
+static BOOL request(HANDLE pipe, char command, unsigned tag) {
+    char buffer[32];
+    int length = snprintf(buffer, sizeof buffer, "%c %u", command, tag);
+    return send_message(pipe, buffer, length);
 }
 
 static DWORD WINAPI compress_worker(void *unused) {
@@ -131,43 +112,40 @@ static DWORD WINAPI compress_worker(void *unused) {
     while (WaitForSingleObject(changed, INFINITE) == WAIT_OBJECT_0) {
         for (;;) {
             AcquireSRWLockExclusive(&lock);
-            uint64_t deleted = discard_mask;
-            discard_mask = 0;
-            if (deleted) {
-                ReleaseSRWLockExclusive(&lock);
-                discard_slots(deleted);
-                continue;
-            }
-            unsigned index = oldest_pending();
-            if (index == SNAPSHOT_COUNT) {
+            unsigned cut = truncate_after;
+            Slot *slot = cut ? NULL : oldest_pending();
+            if (!cut && !slot) {
                 ReleaseSRWLockExclusive(&lock);
                 break;
             }
-            const unsigned tag = slots[index].tag;
-            Blob *blob = slots[index].raw;
-            InterlockedIncrement(&blob->references);
+            unsigned tag = cut ? cut : slot->tag;
+            Blob *blob = cut ? NULL : slot->raw;
+            if (blob) InterlockedIncrement(&blob->references);
             ReleaseSRWLockExclusive(&lock);
-
-            uint64_t live = 0;
-            BOOL ok = compress_slot(index, tag, blob, &live);
-            AcquireSRWLockExclusive(&lock);
-            if (slots[index].tag == tag) {
-                if (ok) clear_raw(&slots[index]);
-                else {
-                    // Keep a usable raw copy and back off if the companion process is unavailable.
-                    ReleaseSRWLockExclusive(&lock);
-                    release_blob(blob);
-                    Sleep(200);
-                    continue;
+            HANDLE pipe = open_transport();
+            unsigned floor = 0;
+            BOOL ok = FALSE;
+            if (pipe != INVALID_HANDLE_VALUE) {
+                if (cut) {
+                    char ack;
+                    ok = request(pipe, 'D', tag) && read_message(pipe, &ack, 1) && ack == 'Y';
+                } else {
+                    ok = request(pipe, 'W', tag) && send_message(pipe, blob->bytes, blob->size) &&
+                         read_message(pipe, &floor, sizeof floor);
                 }
+                CloseHandle(pipe);
             }
-            if (ok) {
-                for (unsigned i = 0; i < SNAPSHOT_COUNT; ++i) {
-                    if (!slots[i].raw && !(live & (UINT64_C(1) << i))) slots[i] = (Slot){0};
-                }
+            AcquireSRWLockExclusive(&lock);
+            if (ok && cut && truncate_after == cut) truncate_after = 0;
+            if (ok && !cut) {
+                slot = find_tag(tag);
+                if (slot) clear_raw(slot);
+                while (first && !first->raw && (floor ? first->tag < floor : first->tag <= tag))
+                    unlink_slot(first);
             }
             ReleaseSRWLockExclusive(&lock);
             release_blob(blob);
+            if (!ok) Sleep(200);
         }
     }
     return 0;
@@ -196,62 +174,106 @@ BOOL memory_enabled(void) {
     return InitOnceExecuteOnce(&initialized, start_worker, NULL, NULL) && changed;
 }
 
-BOOL memory_capture(unsigned index, const void *data, DWORD size) {
-    if (index >= SNAPSHOT_COUNT || !memory_enabled()) return FALSE;
-    Blob *blob = new_blob(size);
-    if (!blob) return FALSE;
-    memcpy(blob->bytes, data, size);
-
-    AcquireSRWLockExclusive(&lock);
-    clear_raw(&slots[index]);
-    while (queued_bytes + size > RAW_QUEUE_BUDGET) {
-        unsigned oldest = oldest_pending();
-        clear_raw(&slots[oldest]);
-        slots[oldest] = (Slot){0};
-        discard_mask |= UINT64_C(1) << oldest;
+unsigned memory_capture(const wchar_t *label, const void *data, DWORD size) {
+    if (!memory_enabled() || next_tag == UINT_MAX) return 0;
+    Slot *slot = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *slot);
+    if (!slot) return 0;
+    slot->raw = new_blob(size);
+    if (!slot->raw) {
+        HeapFree(GetProcessHeap(), 0, slot);
+        return 0;
     }
-    slots[index] = (Slot){++next_tag, size, blob};
+    memcpy(slot->raw->bytes, data, size);
+    lstrcpynW(slot->label, label, ARRAYSIZE(slot->label));
+    unsigned tag = ++next_tag;
+    slot->tag = tag;
+    AcquireSRWLockExclusive(&lock);
+    while (queued_bytes + size > RAW_QUEUE_BUDGET) unlink_slot(oldest_pending());
+    slot->older = last;
+    if (last) last->newer = slot;
+    else first = slot;
+    last = slot;
     queued_bytes += size;
     ReleaseSRWLockExclusive(&lock);
     SetEvent(changed);
-    return TRUE;
+    return tag;
+}
+
+unsigned memory_select(HWND owner) {
+    enum { PAGE = 32, OLDER = PAGE+1, NEWER = PAGE+2 };
+    unsigned offset = 0;
+    POINT mouse;
+    GetCursorPos(&mouse);
+    for (;;) {
+        HMENU menu = CreatePopupMenu();
+        if (!menu) return 0;
+        unsigned ids[PAGE], count = 0;
+        AcquireSRWLockShared(&lock);
+        Slot *s = last;
+        for (unsigned i = 0; s && i < offset; ++i) s = s->older;
+        for (; s && count < PAGE; s = s->older) {
+            ids[count] = s->tag;
+            AppendMenuW(menu, MF_STRING, ++count, s->label);
+        }
+        BOOL more = s != NULL;
+        ReleaseSRWLockShared(&lock);
+        if (!count) AppendMenuW(menu, MF_GRAYED, 0, L"暂无可回跳的台词");
+        if (more) AppendMenuW(menu, MF_STRING, OLDER, L"更早的台词");
+        if (offset) AppendMenuW(menu, MF_STRING, NEWER, L"较新的台词");
+        unsigned cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                                      mouse.x, mouse.y, 0, owner, NULL);
+        DestroyMenu(menu);
+        if (cmd == OLDER) offset += PAGE;
+        else if (cmd == NEWER) offset -= PAGE;
+        else return cmd && cmd <= count ? ids[cmd-1] : 0;
+    }
+}
+
+void memory_branch(unsigned tag) {
+    AcquireSRWLockExclusive(&lock);
+    while (last && last->tag > tag) unlink_slot(last);
+    if (!truncate_after || tag < truncate_after) truncate_after = tag;
+    ReleaseSRWLockExclusive(&lock);
+    SetEvent(changed);
 }
 
 DWORD memory_size(unsigned index) {
-    if (index >= SNAPSHOT_COUNT) return 0;
     AcquireSRWLockShared(&lock);
-    DWORD size = slots[index].size;
+    DWORD size = !index && prepared ? prepared->size : 0;
     ReleaseSRWLockShared(&lock);
     return size;
 }
 
 BOOL memory_discard(unsigned index) {
-    if (index >= SNAPSHOT_COUNT || !memory_enabled()) return FALSE;
-    AcquireSRWLockExclusive(&lock);
-    BOOL existed = slots[index].size != 0;
-    if (existed) {
-        clear_raw(&slots[index]);
-        slots[index] = (Slot){0};
-        discard_mask |= UINT64_C(1) << index;
-    }
-    ReleaseSRWLockExclusive(&lock);
-    if (existed) SetEvent(changed);
-    return existed;
+    (void)index;
+    return FALSE;
 }
 
-BOOL memory_prepare_load(unsigned index) {
-    if (index >= SNAPSHOT_COUNT) return FALSE;
+BOOL memory_prepare_load(unsigned tag) {
     AcquireSRWLockShared(&lock);
-    Slot slot = slots[index];
-    if (slot.raw) InterlockedIncrement(&slot.raw->references);
+    Slot *slot = find_tag(tag);
+    BOOL exists = slot != NULL;
+    Blob *blob = slot ? slot->raw : NULL;
+    if (blob) InterlockedIncrement(&blob->references);
     ReleaseSRWLockShared(&lock);
-    if (!slot.size) return FALSE;
-    Blob *blob = slot.raw ? slot.raw : restore_slot(index, slot.tag);
-    if (!blob) return FALSE;
+    if (!exists) return FALSE;
+    if (!blob) {
+        HANDLE pipe = open_transport();
+        if (pipe == INVALID_HANDLE_VALUE) return FALSE;
+        DWORD length = 0;
+        if (request(pipe, 'R', tag) && read_message(pipe, &length, sizeof length)) {
+            blob = new_blob(length);
+            if (blob && !read_message(pipe, blob->bytes, length)) {
+                release_blob(blob);
+                blob = NULL;
+            }
+        }
+        CloseHandle(pipe);
+        if (!blob) return FALSE;
+    }
     AcquireSRWLockExclusive(&lock);
     release_blob(prepared);
     prepared = blob;
-    prepared_index = index;
     ReleaseSRWLockExclusive(&lock);
     return TRUE;
 }
@@ -266,7 +288,7 @@ void memory_finish_load(void) {
 HANDLE memory_open(unsigned index) {
     AcquireSRWLockExclusive(&lock);
     HANDLE handle = INVALID_HANDLE_VALUE;
-    if (prepared && prepared_index == index && !opened_handle) {
+    if (prepared && index == 0 && !opened_handle) {
         handle = CreateEventW(NULL, FALSE, FALSE, NULL);
         if (handle) {
             opened_handle = handle;

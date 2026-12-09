@@ -132,48 +132,34 @@ def validate(profile):
         raise ValueError("The experiment EXE or DLL differs from the local build")
 
 
-def serve_memory_request(db, tags, connection):
-    command, *args = connection.recv_bytes(64).decode("ascii").split()
-    if command == "D" and len(args) == 1:
-        mask = int(args[0], 16)
-        if not 0 <= mask < 1 << SLOT_COUNT:
-            raise ValueError("Invalid rewind discard mask")
-        for index in range(SLOT_COUNT):
-            if mask & (1 << index):
-                slot = FIRST_SLOT + index
-                db.discard(slot)
-                tags.pop(slot, None)
+def serve_memory_request(db, connection):
+    command, number = connection.recv_bytes(64).decode("ascii").split()
+    tag = int(number)
+    if not 0 < tag < 1 << 32:
+        raise ValueError("Invalid checkpoint ID")
+    if command == "D":
+        with db.db:
+            for point, layout in db.db.execute(
+                "SELECT id,layout FROM points WHERE slot>?", (tag,)
+            ).fetchall():
+                db.remove(point, layout)
         connection.send_bytes(b"Y")
-        return
-    if command not in {"W", "R"} or len(args) != 2:
-        raise ValueError("Invalid rewind memory command")
-    slot, tag = map(int, args)
-    if not FIRST_SLOT <= slot < FIRST_SLOT + SLOT_COUNT or not 0 < tag < 1 << 32:
-        raise ValueError("Invalid rewind slot or generation")
-    if command == "R":
-        data = db.get(slot) if tags.get(slot) == tag else None
+    elif command == "R":
+        data = db.get(tag)
         connection.send_bytes(struct.pack("<I", len(data) if data else 0))
         if data:
             connection.send_bytes(data)
-        return
-
-    data = connection.recv_bytes(SNAPSHOT_MAX)
-    point = db.put(slot, data)
-    tags[slot] = tag
-    live = db.live_slots()
-    mask = sum(1 << (number - FIRST_SLOT) for number in live)
-    connection.send_bytes(struct.pack("<Q", mask))
-    if point is not None:
-        print(f"Compressed rewind point {tag}, slot {slot}, {len(data)} bytes", flush=True)
-        if tag == 1 or tag % 16 == 0:
-            stats = db.stats()
-            print(f"Rewind store: {stats['points']} points, {stats['native_bytes']} raw bytes, "
-                  f"{stats['payload_bytes']} stored bytes", flush=True)
+    elif command == "W":
+        db.put(tag, connection.recv_bytes(SNAPSHOT_MAX))
+        oldest, = db.db.execute("SELECT min(slot) FROM points").fetchone()
+        connection.send_bytes(struct.pack("<I", oldest or 0))
+    else:
+        raise ValueError("Unknown checkpoint command")
 
 
 def serve_memory():
-    db = RewindStore(":memory:")
-    tags = {}
+    db = RewindStore(":memory:", count_limit=None)
+
     pipe = rf"\\.\pipe\fvp-engine-rewind-{uuid.uuid4().hex}"
     try:
         with Listener(pipe, family="AF_PIPE") as listener:
@@ -183,7 +169,7 @@ def serve_memory():
             while True:
                 with listener.accept() as connection:
                     try:
-                        serve_memory_request(db, tags, connection)
+                        serve_memory_request(db, connection)
                     except (EOFError, OSError, ValueError) as error:
                         print(f"Rewind memory bridge: {error}", flush=True)
     except KeyboardInterrupt:

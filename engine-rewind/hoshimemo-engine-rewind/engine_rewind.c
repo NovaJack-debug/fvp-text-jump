@@ -13,7 +13,6 @@
 enum { LIMIT = SNAPSHOT_COUNT, FIRST_SLOT = FVP_RW_NATIVE_FIRST, LABEL_SIZE = 144 };
 enum { HISTORY_INDEX = 0x6a49c4, HISTORY_ROWS = 0x6a49c8, PROJECT_PATH = 0x6a7e64 };
 enum { CREATE_PENDING = 0xfc8, WRITE_PENDING = 0xfca, LOAD_PENDING = 0xfcb, SAVE_SLOT = 0xfcc };
-enum { SETTLE_MS = 100 };
 
 typedef struct {
     uint8_t type;
@@ -59,12 +58,14 @@ static unsigned char *image;
 static Point points[LIMIT];
 static unsigned last_sequence;
 static int dirty_row = -1;
-static DWORD row_changed;
 static unsigned load_in_flight;
 static BOOL f7_down;
 static BOOL ctrl_down;
 static BOOL open_requested;
 static BOOL trace;
+static unsigned history_tags[100], clicked_tag;
+static unsigned first_row_pc, activate_pc;
+static int display_global, age_global;
 
 static void log_event(const char *event, unsigned sequence, unsigned value) {
     FILE *log = fopen(".rwbench\\engine.log", "a");
@@ -121,14 +122,95 @@ static void __thiscall history_set(void *self, const Value *args) {
     if (args[0].type == 0) dirty_row = -1;
     if (args[0].type == 2 && args[0].value == 1) {
         dirty_row = row;
-        row_changed = GetTickCount();
+        if ((unsigned)row < ARRAYSIZE(history_tags)) history_tags[row] = 0;
     }
     ((Syscall)(image + 0x3a5e0))(self, args);
+    // Let the engine serialize at its next VM yield, including under Ctrl.
+    // Waiting for another render pass can let the next line replace this one.
+    if (args[0].type == 2 && args[0].value == 1 && !load_in_flight &&
+        !engine[LOAD_PENDING] && !engine[WRITE_PENDING])
+        engine[CREATE_PENDING] = 1;
+    if (args[0].type == 0) {
+        int next = *(int *)(engine + HISTORY_INDEX);
+        if ((unsigned)next < ARRAYSIZE(history_tags)) history_tags[next] = 0;
+    }
     if (trace) log_event("history", args[0].type == 0 ? 99 : args[0].value, row);
 }
 
+// Read a VM table through its sorted integer keys. The VM getter also updates
+// its table cursor, which a read performed between script instructions must preserve.
+static int table_integer(unsigned char *engine, int global, int key) {
+    const Value *globals = *(const Value **)(engine + 0x68dfbc);
+    if (!globals || globals[global].type != 6) return -1;
+    unsigned id = (unsigned)globals[global].value;
+    if (id >= 256) return -1;
+    unsigned char *table = engine + 0x6a4df0 + 20 * id;
+    int cursor = *(int *)(table + 4);
+    typedef Value *(__thiscall *Lookup)(void *, int);
+    const Value *item = ((Lookup)(image + 0x44510))(table, key);
+    *(int *)(table + 4) = cursor;
+    return item && item->type == 2 ? item->value : -1;
+}
+
+static unsigned char *active_fiber(unsigned char *engine) {
+    int active = *(int *)(engine + 0x6a66d0);
+    return engine + 0x68dfc0 + active * 0xb28;
+}
+
+static int icon_row(unsigned char *engine) {
+    typedef int (__thiscall *HitTest)(void *, int, int);
+    HitTest test = (HitTest)(image + 0x3b8d0);
+    for (int i = 0; i < 5; ++i) {
+        int slot = table_integer(engine, display_global, i);
+        if (slot >= 0 && slot <= 5 &&
+            (test(engine, 2510 + slot, 1) || test(engine, 2551 + slot, 1))) return i;
+    }
+    return -1;
+}
+
+static void __thiscall history_hit(void *self, const Value *args) {
+    ((Syscall)(image + 0x3b9c0))(self, args);
+    if (args[0].type != 2 || args[0].value < 2516 || args[0].value > 2520) return;
+    int row = args[0].value - 2516;
+    unsigned char *fiber = active_fiber(self);
+    if (*(unsigned *)(fiber + 0x81c) != first_row_pc + 40u * row) return;
+    unsigned char *owner = *(unsigned char **)(image + 0x81368);
+    if (!owner || !(*(unsigned *)(owner + 0x43c) & 4u) || !memory_enabled()) return;
+    int icon = icon_row(self);
+    if (icon >= 0) ((Value *)(fiber + 0x814))->type = icon == row;
+}
+
+// The script may reuse its selected row without running the hover routine.
+// Dispatch at the row activation input read, which runs in either case.
+static void __thiscall history_input(void *self, const Value *args) {
+    ((Syscall)(image + 0x37750))(self, args);
+    unsigned char *engine = self;
+    unsigned char *fiber = active_fiber(engine);
+    if (*(unsigned *)(fiber + 0x81c) != activate_pc) return;
+    Value *input = (Value *)(fiber + 0x814);
+    if (!(input->value & 4) || !memory_enabled()) return;
+    Value *globals = *(Value **)(engine + 0x68dfbc);
+    Value *selected = &globals[display_global - 11];
+    if (selected->type != 2 || selected->value < 1 || selected->value > 5) return;
+    int icon = icon_row(engine);
+    if (icon >= 0) {
+        selected->value = icon + 1;
+        return;
+    }
+    int slot = table_integer(engine, display_global, selected->value - 1);
+    if (slot < 0 || slot > 5) return;
+    int age = table_integer(engine, age_global, slot);
+    int current = *(int *)(engine + HISTORY_INDEX);
+    if ((unsigned)current >= 100 || (unsigned)age >= 100) return;
+    unsigned tag = history_tags[(100 + current - age) % 100];
+    input->value &= ~4;
+    log_event("text-hit", tag, age);
+    if (!tag) MessageBeep(MB_ICONINFORMATION);
+    else if (!clicked_tag && !load_in_flight) clicked_tag = tag;
+}
+
 static BOOL capture_snapshot(unsigned index, const Snapshot *snapshot) {
-    if (memory_enabled()) return memory_capture(index, snapshot->data, snapshot->capacity);
+
     char path[MAX_PATH];
     if (!snapshot_path(path, index)) return FALSE;
     HANDLE file = rw_open(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -151,6 +233,14 @@ static void __thiscall snapshot_created(void *self) {
     const Snapshot *snapshot = self;
     if (!snapshot->data || !snapshot->used || snapshot->used > snapshot->capacity ||
         snapshot->capacity > SNAPSHOT_MAX) return;
+    if (memory_enabled()) {
+        wchar_t label[LABEL_SIZE] = {0};
+        wide_label(label, history[row].text);
+        unsigned tag = memory_capture(label, snapshot->data, snapshot->capacity);
+        history_tags[row] = tag;
+        if (!tag || trace) log_event("memory-capture", tag, row);
+        return;
+    }
     unsigned sequence = last_sequence + 1;
     unsigned index = index_for(sequence);
     LARGE_INTEGER before, after, frequency;
@@ -206,11 +296,19 @@ static void discard_future(unsigned sequence) {
 }
 
 static void __thiscall render_frame(void *self, int elapsed, int flags) {
-    ((RenderFrame)(image + 0x38d20))(self, elapsed, flags);
     unsigned char *engine = self;
+    BOOL external_load = engine[LOAD_PENDING] && !load_in_flight;
+    ((RenderFrame)(image + 0x38d20))(self, elapsed, flags);
+    if (external_load || (engine[LOAD_PENDING] && !load_in_flight)) {
+        memset(history_tags, 0, sizeof history_tags);
+        clicked_tag = 0;
+    }
     if (load_in_flight && !engine[LOAD_PENDING]) {
         memory_finish_load();
-        discard_future(load_in_flight);
+        if (memory_enabled()) memory_branch(load_in_flight);
+        else discard_future(load_in_flight);
+        for (unsigned i = 0; i < ARRAYSIZE(history_tags); ++i)
+            if (history_tags[i] > load_in_flight) history_tags[i] = 0;
         log_event("load-processed", load_in_flight, 0);
         load_in_flight = 0;
     }
@@ -228,30 +326,43 @@ static void __thiscall render_frame(void *self, int elapsed, int flags) {
     if (engine[CREATE_PENDING] || engine[WRITE_PENDING] || engine[LOAD_PENDING]) return;
 
     // Keep a request to open the menu across the frame that captures the latest line.
-    if (dirty_row >= 0 && *(int *)(engine + HISTORY_INDEX) == dirty_row &&
-        (ctrl_released || open_requested || GetTickCount() - row_changed >= SETTLE_MS)) {
+    if (!clicked_tag && dirty_row >= 0 && *(int *)(engine + HISTORY_INDEX) == dirty_row) {
         engine[CREATE_PENDING] = 1;
         if (trace) log_event("scheduled", dirty_row, ctrl_released);
         return;
     }
-    if (open_requested) {
+    if (open_requested || clicked_tag) {
         open_requested = FALSE;
-        unsigned sequence = select_point(foreground);
-        if (sequence && (memory_enabled() ? memory_prepare_load(index_for(sequence)) :
+        unsigned sequence = clicked_tag;
+        clicked_tag = 0;
+        if (!sequence) sequence = memory_enabled() ? memory_select(foreground) : select_point(foreground);
+        if (sequence && (memory_enabled() ? memory_prepare_load(sequence) :
                                            point_available(index_for(sequence)))) {
             // The VM has yielded. Queue the same slot read used by the native Load callback.
-            unsigned slot = FIRST_SLOT + index_for(sequence);
+            unsigned slot = memory_enabled() ? FIRST_SLOT : FIRST_SLOT + index_for(sequence);
             *(unsigned *)(engine + SAVE_SLOT) = slot;
             engine[LOAD_PENDING] = 1;
             dirty_row = -1;
             load_in_flight = sequence;
             log_event("load-queued", sequence, slot);
+        } else if (sequence) {
+            log_event("load-unavailable", sequence, 0);
+            MessageBeep(MB_ICONINFORMATION);
         }
     }
 }
 
 static BOOL install_hooks(void) {
+    if (!_stricmp(FVP_RW_ENGINE_EXE, "Hoshimemo_HD.exe")) {
+        first_row_pc = 0x805cc; activate_pc = 0x808e5; display_global = 987; age_global = 984;
+    } else if (!_stricmp(FVP_RW_ENGINE_EXE, "HoshimemoEH_HD.exe")) {
+        first_row_pc = 0x8614d; activate_pc = 0x86466; display_global = 988; age_global = 985;
+    } else if (!_stricmp(FVP_RW_ENGINE_EXE, "iroseka_HD.exe")) {
+        first_row_pc = 0x69162; activate_pc = 0x6947b; display_global = 929; age_global = 926;
+    } else return FALSE;
     const Patch patches[] = {
+        {0x3fd7f, 0x437750, history_input, FUNCTION_POINTER},
+        {0x403f6, 0x43b9c0, history_hit, FUNCTION_POINTER},
         {0x3fca3, 0x43a5e0, history_set, FUNCTION_POINTER},
         {0x3f796, 0x438d20, render_frame, RELATIVE_CALL},
         {0x3f7d3, 0x43de90, snapshot_created, RELATIVE_CALL},

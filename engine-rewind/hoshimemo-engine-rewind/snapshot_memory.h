@@ -6,7 +6,9 @@
 enum { SNAPSHOT_COUNT = 64, SNAPSHOT_MAX = 16 * 1024 * 1024 };
 
 BOOL memory_enabled(void);
-BOOL memory_capture(unsigned index, const void *data, DWORD size);
+unsigned memory_capture(const wchar_t *label, const void *data, DWORD size);
+unsigned memory_select(HWND owner);
+void memory_branch(unsigned tag);
 DWORD memory_size(unsigned index);
 BOOL memory_discard(unsigned index);
 BOOL memory_prepare_load(unsigned index);

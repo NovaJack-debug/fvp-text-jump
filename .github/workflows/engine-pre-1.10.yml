@@ -33,4 +33,15 @@ jobs:
       - name: Publish prerelease
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create pre-1.10 fvp-engine-rewind-pre-1.10.zip --target ${{ github.sha }} --prerelease --title "pre-1.10 · 三作引擎层文本回跳" --notes-file engine-rewind/README.md
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release upload pre-1.10 fvp-engine-rewind-pre-1.10.zip --clobber
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git fetch origin refs/tags/pre-1.10
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $previous = git rev-parse FETCH_HEAD
+          git push "--force-with-lease=refs/tags/pre-1.10:${previous}" origin "HEAD:refs/tags/pre-1.10"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release edit pre-1.10 --prerelease --latest=false --title "pre-1.10 · 引擎层文本回跳" --notes-file engine-rewind/README.md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
