@@ -199,6 +199,70 @@ unsigned memory_capture(const wchar_t *label, const void *data, DWORD size) {
     return tag;
 }
 
+typedef struct { unsigned tag; wchar_t label[144]; } HistoryEntry;
+
+BOOL memory_history(char command, unsigned slot, const char *path, unsigned *rows) {
+    if (!memory_enabled() || slot >= 800) return FALSE;
+    // Drain outstanding writes and branch truncation before switching timelines.
+    DWORD start = GetTickCount();
+    for (;;) {
+        AcquireSRWLockExclusive(&lock);
+        if ((command != 'S' && command != 'L') || (!oldest_pending() && !truncate_after)) break;
+        ReleaseSRWLockExclusive(&lock);
+        if (GetTickCount() - start >= 10000) return FALSE;
+        Sleep(2);
+    }
+    HANDLE pipe = open_transport();
+    BOOL ok = pipe != INVALID_HANDLE_VALUE && request(pipe, command, slot) &&
+              send_message(pipe, path, (DWORD)strlen(path));
+    DWORD size = 400;
+    unsigned char *data = NULL;
+    if (ok && command == 'S') {
+        for (Slot *s = first; s; s = s->newer) size += sizeof(HistoryEntry);
+        data = HeapAlloc(GetProcessHeap(), 0, size);
+        ok = data != NULL;
+        if (ok) {
+            memcpy(data, rows, 400);
+            HistoryEntry *entry = (HistoryEntry *)(data + 400);
+            for (Slot *s = first; s; s = s->newer, ++entry) {
+                entry->tag = s->tag;
+                memcpy(entry->label, s->label, sizeof entry->label);
+            }
+            ok = send_message(pipe, data, size);
+        }
+    }
+    if (ok && command == 'L') {
+        ok = read_message(pipe, &size, 4) && size >= 400 && size <= (32u << 20) &&
+             (size - 400) % sizeof(HistoryEntry) == 0;
+        if (ok) data = HeapAlloc(GetProcessHeap(), 0, size);
+        ok = ok && data && read_message(pipe, data, size);
+        while (last) unlink_slot(last);
+        memset(rows, 0, 400);
+        if (ok) {
+            memcpy(rows, data, 400);
+            for (DWORD pos = 400; pos < size; pos += sizeof(HistoryEntry)) {
+                HistoryEntry *entry = (HistoryEntry *)(data + pos);
+                Slot *s = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *s);
+                if (!s) { ok = FALSE; break; }
+                s->tag = entry->tag;
+                memcpy(s->label, entry->label, sizeof s->label);
+                s->label[143] = 0;
+                if (next_tag < s->tag) next_tag = s->tag;
+                s->older = last;
+                if (last) last->newer = s; else first = s;
+                last = s;
+            }
+        }
+    } else if (ok) {
+        char ack;
+        ok = read_message(pipe, &ack, 1) && ack == 'Y';
+    }
+    if (data) HeapFree(GetProcessHeap(), 0, data);
+    if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe);
+    ReleaseSRWLockExclusive(&lock);
+    return ok;
+}
+
 unsigned memory_select(HWND owner) {
     enum { PAGE = 32, OLDER = PAGE+1, NEWER = PAGE+2 };
     unsigned offset = 0;

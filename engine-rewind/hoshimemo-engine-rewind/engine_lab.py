@@ -15,11 +15,13 @@ from multiprocessing.connection import Listener
 
 LAB = Path(__file__).resolve().parent
 REFERENCE = LAB.parent / "hoshimemo-rewind"
-sys.path.insert(0, str(REFERENCE))
+sys.path[:0] = [str(LAB), str(REFERENCE)]
 
 import launch_lab
 from prepare_game import PINNED_EXE, STDCALL, SWAPS, edition_imports, fix_bridge_forwarders
 from rewind_store import RewindStore
+from save_history import SaveHistory
+import sqlite3
 
 
 MEMORY_SWAPS = dict(SWAPS, ReadFile="rw_read", GetFileSize="rw_size", SetFilePointer="rw_seek")
@@ -63,6 +65,16 @@ PROFILES = {
                          "cacdbe6ba9bb90b3818e0ac748b391681d5483db406b90ea7319204e0c3ab90a", {
         ".iroseka.hcb": "baf7bee965c1bf88a2a4f1a595fa9b66300049a37a1c17835809d1f853869de5",
         "iroseka.hcb": "8c362ff7178628bef90f0d7bf35a48be5ee22f9f762d4c76e86799f6f063c0ff",
+    }),
+    "irohika-hd": Profile(LAB / "variants" / "irohika-hd", "irohika_HD.exe",
+        "adb556478ad608a3a0321f7d3b6e7e3c8394c648ca4758fea80e2ac0c683a492", {
+        ".irohika.hcb": "feb0793d045597c327db61a6bbf15b1315efb68b13f2ddbd405dbac264bff054",
+        "irohika.hcb": "d1746695bdb16dc7bac9c6f96f207d2e70435b2475f84b21455d9b297207139c",
+    }),
+    "akaseka-hd": Profile(LAB / "variants" / "akaseka-hd", "akaseka_HD.exe",
+        "1747e616fd567cf08c038342422b1707a799db409d6772413ff38a010d0cf74f", {
+        ".akaseka.hcb": "bec63a5f0c67b1cb8cfeec4542f872b59ff64c36c91d0779399eeccc2257e3b0",
+        "akaseka.hcb": "415155714c5b7d42cbf1713ed56bdd06d3e7627e97e6136b081001ca5951104d",
     }),
 }
 
@@ -132,9 +144,26 @@ def validate(profile):
         raise ValueError("The experiment EXE or DLL differs from the local build")
 
 
-def serve_memory_request(db, connection):
+def serve_memory_request(db, connection, history):
     command, number = connection.recv_bytes(64).decode("ascii").split()
     tag = int(number)
+    if command in ("B", "S", "L", "X") and 0 <= tag < 800:
+        path = history.path(connection.recv_bytes(1024), tag)
+        if command == "B":
+            history.before[path] = history.fingerprint(path)
+        elif command == "S":
+            history.save(path, connection.recv_bytes(32 << 20))
+        elif command == "X":
+            if not path.exists():
+                with db.db:
+                    history.drop(str(path.relative_to(history.game)))
+        else:
+            meta = history.load(path)
+            connection.send_bytes(struct.pack("<I", len(meta)))
+            connection.send_bytes(meta)
+            return
+        connection.send_bytes(b"Y")
+        return
     if not 0 < tag < 1 << 32:
         raise ValueError("Invalid checkpoint ID")
     if command == "D":
@@ -160,6 +189,7 @@ def serve_memory_request(db, connection):
 def serve_memory():
     db = RewindStore(":memory:", count_limit=None)
 
+    history = SaveHistory(db, launch_lab.GAME)
     pipe = rf"\\.\pipe\fvp-engine-rewind-{uuid.uuid4().hex}"
     try:
         with Listener(pipe, family="AF_PIPE") as listener:
@@ -169,8 +199,8 @@ def serve_memory():
             while True:
                 with listener.accept() as connection:
                     try:
-                        serve_memory_request(db, connection)
-                    except (EOFError, OSError, ValueError) as error:
+                        serve_memory_request(db, connection, history)
+                    except (EOFError, OSError, ValueError, sqlite3.Error) as error:
                         print(f"Rewind memory bridge: {error}", flush=True)
     except KeyboardInterrupt:
         pass

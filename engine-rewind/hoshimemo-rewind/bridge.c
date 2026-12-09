@@ -63,6 +63,21 @@ static unsigned rewind_slot(const char *path, char *root) {
     return slot - FVP_RW_NATIVE_FIRST + FVP_RW_STORE_FIRST;
 }
 
+#ifdef FVP_RW_MEMORY
+BOOL ordinary_history(char, unsigned, const char *);
+static int ordinary_slot(const char *path) {
+    char root[MAX_PATH], absolute[MAX_PATH];
+    if (!path || !lab_root(root) || !inside_lab(path, root, absolute)) return -1;
+    char *name = strrchr(absolute, '\\');
+    if (!name || name < absolute + 5 || _strnicmp(name-5, "\\save", 5)) return -1;
+    ++name;
+    if (strlen(name) != 8 || tolower((unsigned char)*name) != 's' ||
+        strspn(name+1, "0123456789") != 3 || _stricmp(name+4, ".bin")) return -1;
+    int slot = atoi(name+1);
+    return slot < 800 ? slot : -1;
+}
+#endif
+
 static BOOL exchange(char command, unsigned slot, const char *temp, DWORD *size) {
     char pipe[MAX_PATH], request[80], reply[48];
     DWORD written, received;
@@ -110,7 +125,29 @@ __declspec(dllexport) HANDLE WINAPI rw_open(LPCSTR path, DWORD access, DWORD sha
         return INVALID_HANDLE_VALUE;
     }
     unsigned slot = rewind_slot(path, root);
-    if (!slot) return CreateFileA(path, access, share, security, disposition, flags, template_file);
+    if (!slot) {
+#ifdef FVP_RW_MEMORY
+        int normal = writing ? ordinary_slot(path) : -1;
+        if (normal >= 0) ordinary_history('B', normal, path);
+#endif
+        HANDLE file = CreateFileA(path, access, share, security, disposition, flags, template_file);
+#ifdef FVP_RW_MEMORY
+        if (normal >= 0 && file != INVALID_HANDLE_VALUE) {
+            AcquireSRWLockExclusive(&pending_lock);
+            for (unsigned i = 0; i < ARRAYSIZE(pending); ++i) {
+                if (!pending[i].handle) {
+                    pending[i].handle = file;
+                    pending[i].writing = TRUE;
+                    pending[i].slot = normal;
+                    strcpy(pending[i].temporary, temp);
+                    break;
+                }
+            }
+            ReleaseSRWLockExclusive(&pending_lock);
+        }
+#endif
+        return file;
+    }
 #ifdef FVP_RW_MEMORY
     if (writing || disposition != OPEN_EXISTING) {
         SetLastError(ERROR_ACCESS_DENIED);
@@ -167,6 +204,10 @@ __declspec(dllexport) BOOL WINAPI rw_close(HANDLE handle) {
     ReleaseSRWLockExclusive(&pending_lock);
     BOOL ok = CloseHandle(handle);
     if (!request.handle) return ok;
+#ifdef FVP_RW_MEMORY
+    if (ok) ordinary_history('S', request.slot, request.temporary);
+    return ok;
+#endif
     DWORD status = GetLastError();
     if (ok && request.writing && !exchange('W', request.slot, request.temporary, NULL)) {
         ok = FALSE;
@@ -211,7 +252,14 @@ __declspec(dllexport) BOOL WINAPI rw_delete(LPCSTR path) {
     char root[MAX_PATH], absolute[MAX_PATH];
     if (!lab_root(root) || !inside_lab(path, root, absolute)) { SetLastError(ERROR_ACCESS_DENIED); return FALSE; }
     unsigned slot = rewind_slot(path, root);
-    if (!slot) return DeleteFileA(path);
+    if (!slot) {
+        BOOL ok = DeleteFileA(path);
+#ifdef FVP_RW_MEMORY
+        int normal = ordinary_slot(path);
+        if (ok && normal >= 0) ordinary_history('X', normal, path);
+#endif
+        return ok;
+    }
 #ifdef FVP_RW_MEMORY
     if (memory_discard(slot - FVP_RW_STORE_FIRST)) return TRUE;
 #else

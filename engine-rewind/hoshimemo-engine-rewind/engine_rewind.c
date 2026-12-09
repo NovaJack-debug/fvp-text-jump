@@ -209,6 +209,14 @@ static void __thiscall history_input(void *self, const Value *args) {
     else if (!clicked_tag && !load_in_flight) clicked_tag = tag;
 }
 
+BOOL ordinary_history(char command, unsigned slot, const char *path) {
+    char absolute[MAX_PATH];
+    DWORD n = GetFullPathNameA(path, MAX_PATH, absolute, NULL);
+    BOOL ok = n && n < MAX_PATH && memory_history(command, slot, absolute, history_tags);
+    if (!ok) log_event("ordinary-history-failed", slot, command);
+    return ok;
+}
+
 static BOOL capture_snapshot(unsigned index, const Snapshot *snapshot) {
 
     char path[MAX_PATH];
@@ -297,11 +305,21 @@ static void discard_future(unsigned sequence) {
 
 static void __thiscall render_frame(void *self, int elapsed, int flags) {
     unsigned char *engine = self;
-    BOOL external_load = engine[LOAD_PENDING] && !load_in_flight;
+    static int pending_restore = -1;
+    if (pending_restore >= 0 && !engine[LOAD_PENDING]) {
+        char path[MAX_PATH];
+        const char *directory = *(const char **)(engine + PROJECT_PATH);
+        int n = directory ? snprintf(path, sizeof path, "%s/save/s%03d.bin", directory, pending_restore) : -1;
+        if (n > 0 && n < MAX_PATH) ordinary_history('L', pending_restore, path);
+        pending_restore = -1;
+    }
     ((RenderFrame)(image + 0x38d20))(self, elapsed, flags);
-    if (external_load || (engine[LOAD_PENDING] && !load_in_flight)) {
+    if (engine[LOAD_PENDING] && !load_in_flight) {
+        unsigned slot = *(unsigned *)(engine + SAVE_SLOT);
+        pending_restore = slot < 800 ? (int)slot : -1;
         memset(history_tags, 0, sizeof history_tags);
         clicked_tag = 0;
+        dirty_row = -1;
     }
     if (load_in_flight && !engine[LOAD_PENDING]) {
         memory_finish_load();
@@ -359,6 +377,10 @@ static BOOL install_hooks(void) {
         first_row_pc = 0x8614d; activate_pc = 0x86466; display_global = 988; age_global = 985;
     } else if (!_stricmp(FVP_RW_ENGINE_EXE, "iroseka_HD.exe")) {
         first_row_pc = 0x69162; activate_pc = 0x6947b; display_global = 929; age_global = 926;
+    } else if (!_stricmp(FVP_RW_ENGINE_EXE, "irohika_HD.exe")) {
+        first_row_pc = 0x7976a; activate_pc = 0x79a83; display_global = 1041; age_global = 1038;
+    } else if (!_stricmp(FVP_RW_ENGINE_EXE, "akaseka_HD.exe")) {
+        first_row_pc = 0x79fb8; activate_pc = 0x7a2d1; display_global = 1070; age_global = 1067;
     } else return FALSE;
     const Patch patches[] = {
         {0x3fd7f, 0x437750, history_input, FUNCTION_POINTER},
