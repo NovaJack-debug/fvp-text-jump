@@ -8,7 +8,7 @@
 
 本分支维护 HCB 脚本补丁、补丁管理器和 1.06 稳定版。[引擎版主分支](https://github.com/NovaJack-debug/fvp-text-jump/tree/main) · [1.06 下载](https://github.com/NovaJack-debug/fvp-text-jump/releases/tag/1.06)
 
-本分支无主分支的部分特性入F7显示可回跳点等 若非代码研究推荐使用主分支 若需更多功能如立绘鉴赏可缩放/拖动/旋转人物等特性可使用 [FAVORITE HD作品多合一体验优化补丁](https://github.com/NovaJack-debug/Favorite-HD-RFVP-Patch)
+本分支无主分支的部分特性如F7显示可回跳点等 若非代码研究推荐使用主分支 若需更多功能如立绘鉴赏可缩放/拖动/旋转人物等特性可使用 [FAVORITE HD作品多合一体验优化补丁](https://github.com/NovaJack-debug/Favorite-HD-RFVP-Patch)
 
 HCB 源码构建支持在《星空的记忆 HD》和《星空的记忆 EH HD》的指定脚本版本中，点击行首头像或扩音器重播语音，点击台词回跳。构建时按原始脚本 SHA-256 启用图标识别。现有预置差分仍使用中线分流。
 
