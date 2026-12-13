@@ -86,3 +86,4 @@ HCB 源码构建支持在《星空的记忆 HD》和《星空的记忆 EH HD》�
 ## 友情链接
 
 - [樱花萌放高清化及体验优化补丁](https://github.com/NovaJack-debug/Sakura-1440p-patch)
+- [FAVORITE HD作品多合一体验优化补丁](https://github.com/NovaJack-debug/Favorite-HD-RFVP-Patch)
