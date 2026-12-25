@@ -1,13 +1,9 @@
-/* HoshiMemo CN HD Port v0.2.0-beta.2, Chinese base script only. */
+#include "edition.h"
 #include "plugin.h"
 #include <bcrypt.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
-
-static const char engine_sha[] = "81a156e0a76b140b7f1aa4d97e363882a3c1bd5699d297c9e21c807104a687bb";
-static const char script_sha[] = "6c9d8c50f2fa59dbfe9180528aa9e21bccac163979b99f7f5a8e86f1870fb98e";
-static const char old_jump_sha[] = "83a7aa84503e07148f0a445c76f88d9b3243332b1e99a9f17bbac4c0e30f9b56";
 
 #include "runtime_manifest.h"
 
@@ -68,17 +64,17 @@ __declspec(dllexport) int __cdecl HoshiPlugin_Init(const HoshiHostApi *api) {
     wchar_t script[MAX_PATH], path[MAX_PATH];
     if (!resolve(api->game_dir, port.game) || !resolve(api->exe_path, port.exe) ||
         !resolve(api->scn_path, script) || wcslen(port.game) + 90 >= MAX_PATH)
-        return reject(3, "E03 Invalid host paths. Use CN HD Port v0.2.0-beta.2.");
-    swprintf(path, MAX_PATH, L"%ls\\HoshiMemo_HD.exe", port.game);
-    if (_wcsicmp(path, port.exe) || !file_matches(port.exe, 625664, engine_sha))
-        return reject(4, "E04 Unsupported original HoshiMemo_HD.exe. Rewind disabled.");
-    swprintf(path, MAX_PATH, L"%ls\\scn.hcb", port.game);
+        return reject(3, "E03 Invalid host paths.");
+    swprintf(path, MAX_PATH, L"%ls\\" GAME_EXE, port.game);
+    if (_wcsicmp(path, port.exe) || !file_matches(port.exe, ENGINE_SIZE, ENGINE_SHA))
+        return reject(4, "E04 Unsupported " GAME_EXE ". Rewind disabled.");
+    swprintf(path, MAX_PATH, L"%ls\\" SCRIPT_NAME, port.game);
     if (_wcsicmp(path, script))
-        return reject(5, "E05 Expected scn.hcb in the game folder. Check the host version.");
-    if (!file_matches(script, 4787586, script_sha)) {
-        if (file_matches(script, 4788907, old_jump_sha))
-            return reject(6, "E06 Legacy script rewind detected. Restore the base scn.hcb first.");
-        return reject(7, "E07 Unsupported scn.hcb. Use the unmodified beta.2 Chinese script.");
+        return reject(5, "E05 Expected " SCRIPT_NAME " in the game folder. Check the selected script.");
+    if (!file_matches(script, SCRIPT_SIZE, SCRIPT_SHA)) {
+        if (file_matches(script, LEGACY_SIZE, LEGACY_SHA))
+            return reject(6, "E06 Legacy script rewind detected. Restore the base " SCRIPT_NAME " first.");
+        return reject(7, "E07 Unsupported " SCRIPT_NAME ". Use the matching ordinary Chinese script.");
     }
     for (size_t i = 0; i < ARRAYSIZE(runtime_files); ++i) {
         swprintf(path, MAX_PATH, L"%ls\\plugin\\FVP-Text-Jump\\%ls", port.game,
@@ -91,7 +87,7 @@ __declspec(dllexport) int __cdecl HoshiPlugin_Init(const HoshiHostApi *api) {
         }
     }
     port.base = api->exe_base;
-    port.log(HOSHI_LOG_INFO, "FVP Text Jump " PLUGIN_VERSION ": verified Steam HD, scn.hcb and runtime.");
+    port.log(HOSHI_LOG_INFO, "FVP Text Jump " PLUGIN_VERSION ": verified " GAME_EXE ", " SCRIPT_NAME " and runtime.");
     InterlockedExchange(&port.state, 2);
     return 0;
 }

@@ -51,6 +51,17 @@ python engine-rewind/tests/verify_steam.py $zig dist/steam-plugin.zip
 
 七作管理器可以用 `python engine-rewind/tests/verify_manager.py dist/FVP-Text-Jump.cmd` 检查载荷和启动菜单。在命令末尾追加一个或多个未装回跳的中文版游戏目录时，测试会将所需文件复制到临时目录，再执行安装、重复安装、启动前校验和卸载，检查原文件和模拟存档是否保持不变。不会运行游戏。
 
+### Steam Eternal Heart 联调版
+
+默认命令仍然构建本篇。EH 和本篇共用服务、回跳核心和 ABI 1，按[编译目标](../engine-rewind/steam-plugin/edition.h)选择 EXE、普通脚本、固定历史布局和独立的存档与历史目录。EH 需要作者 [bf79c89 的宿主](https://github.com/Madao-1639/HoshiMemo_EH_Translation_Patch/blob/bf79c89f837890f9567113a416248775f5a1315e/doc/06-plugin-host.md)。联调包单独构建，不进入默认发布流程。
+
+```powershell
+python engine-rewind/build_plugin.py $zig $runtime dist/steam-eh.zip --edition eh
+python engine-rewind/tests/verify_steam.py $zig dist/steam-eh.zip --edition eh
+```
+
+可以单独追加 `--script` 核对普通中文 HCB 的完整指纹、三个区段和服务读取。取得对应版本宿主后再一起传入 `--exe` 和 `--script`，补测 DLL 初始化。EH 落盘时渲染调用指向宿主，PostInit 时必须恢复至原目标，否则插件拒绝接管。真实启动、语音、回跳和跨启动读档仍需按[联调清单](../engine-rewind/steam-plugin/README-EH.md)验证。
+
 ## 1.13 动态定位与兼容说明
 
 脚本和 DLL 的[兼容说明格式](rewind-v3.md)由三个项目共同使用。脚本旁的说明只参与交叉校验。实际传入 DLL 的位置始终来自引擎端独立验证的脚本布局。
@@ -59,7 +70,7 @@ python engine-rewind/tests/verify_steam.py $zig dist/steam-plugin.zip
 
 1. [解析器](../engine-rewind/hoshimemo-engine-rewind/rewind_layout.py)按 HCB 指令宽度建立边界表，跳过字符串操作数。按作品核验元数据和入口，再交叉检查两处历史写入、提交、五行命中、点击与语音分支。每行的返回地址、选中行和两张表的变量编号分别取自脚本。
 2. 对白和历史区段按指令结构校验。区段内跳转换算成相对位置，外部目标校验边界并保留相同目标的对应关系。只允许已知形态的行间填充和历史变量重排。各作品仍依赖经过验证的相对结构、系统调用编号和引擎版本。
-3. 动态识别失败时，只有原元数据起点、三个区段的完整摘要及所有固定入口的指令边界均匹配，才允许使用旧布局。仍无法确认时，七作管理器停止安装或启动，Steam 插件放弃接管。插件在此之前还会核对普通中文脚本的完整摘要。
+3. 动态识别失败时，只有原元数据起点、三个区段的完整摘要及所有固定入口的指令边界均匹配，才允许使用旧布局。仍无法确认时，七作管理器停止安装或启动。本分支的 Steam 原生服务仅在普通中文脚本的长度和完整摘要均匹配时提供固定布局，不接受外部布局覆盖。
 4. 七作通过子进程环境变量 `FVP_REWIND_LAYOUT` 发送十六进制数据，Steam 通过会话管道的 `P` 请求读取二进制数据。两者均为 11 个小端无符号 32 位整数，依次为来源（1 动态、2 固定）、变量总数、五个行地址、点击地址、选中行、槽位表和历史序号表。原生端再核验数量、位置顺序和变量范围。
 
 设置环境变量 `FVP_HCB_DIRS` 为用分号分隔的七个样本目录后，运行 `python engine-rewind/hoshimemo-engine-rewind/test_script_layout.py -v`。此测试仅在内存中移动代码、调整行距和变量编号，检查错误行与重复入口会被拒绝。未提供目录时跳过实物样本测试。
