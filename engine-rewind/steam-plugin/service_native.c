@@ -11,6 +11,7 @@
 #include <string.h>
 #include <wchar.h>
 #include "miniz.h"
+#include "edition.h"
 
 enum {
     SNAPSHOT_MAX = 16 * 1024 * 1024,
@@ -62,14 +63,7 @@ static struct {
 static sqlite3 *g_db;
 static BCRYPT_ALG_HANDLE g_sha;
 static uint32_t g_gear[256];
-static const uint32_t g_real_layout[11] = {
-    2u, 3067u, 525772u, 525812u, 525852u, 525892u, 525932u, 526565u, 976u, 987u, 984u
-};
-#ifdef FVP_SERVICE_TEST
-static const uint32_t g_test_layout[11] = {
-    1u, 3067u, 400u, 445u, 490u, 535u, 580u, 800u, 964u, 987u, 984u
-};
-#endif
+static const uint32_t g_real_layout[11] = STEAM_LAYOUT;
 static uint32_t g_layout[11];
 static wchar_t g_game[MAX_PATH];
 static wchar_t g_save_root[MAX_PATH];
@@ -1202,11 +1196,18 @@ static HANDLE create_listener(BOOL first) {
         PIPE_UNLIMITED_INSTANCES, PIPE_BUF, PIPE_BUF, 0, NULL);
 }
 
+static BOOL supported_script(const wchar_t *script) {
+    unsigned char digest[32];
+    ULONGLONG size;
+    char hex[65];
+    if (!hash_file_w(script, digest, NULL, &size) || size != SCRIPT_SIZE) return FALSE;
+    for (unsigned i = 0; i < 32; ++i) snprintf(hex + 2*i, 3, "%02x", (unsigned)digest[i]);
+    return !strcmp(hex, SCRIPT_SHA);
+}
+
 static BOOL setup_paths(const wchar_t *exe) {
     wchar_t dir[MAX_PATH];
     wchar_t docs[MAX_PATH], local[MAX_PATH], script[MAX_PATH];
-    unsigned char digest[32];
-    ULONGLONG script_size = 0;
     wcscpy(dir, exe);
     {
         wchar_t *p = wcsrchr(dir, L'\\');
@@ -1219,7 +1220,8 @@ static BOOL setup_paths(const wchar_t *exe) {
         if (!p) return FALSE;
         *p = 0;
     }
-    swprintf(script, MAX_PATH, L"%ls\\scn.hcb", g_game);
+    if (wcslen(g_game) + sizeof(SCRIPT_NAME) >= MAX_PATH) return FALSE;
+    swprintf(script, MAX_PATH, L"%ls\\" SCRIPT_NAME, g_game);
 #ifdef FVP_SERVICE_TEST
     wchar_t name[MAX_PATH];
     swprintf(name, MAX_PATH, L"%ls\\test-only.flag", g_game);
@@ -1228,32 +1230,26 @@ static BOOL setup_paths(const wchar_t *exe) {
         GetEnvironmentVariableW(L"FVP_TEST_PROFILE_DIR", docs, MAX_PATH) > 0) {
         wcscpy(g_state_dir, name);
         if (!normalize_full(docs, g_save_root)) return FALSE;
-        if (GetFileAttributesW(script) != INVALID_FILE_ATTRIBUTES) {
-            if (!hash_file_w(script, digest, NULL, &script_size) ||
-                script_size != 4787586ULL ||
-                memcmp(digest, "\x6c\x9d\x8c\x50\xf2\xfa\x59\xdb\xfe\x91\x80\x52\x8a\xa9\xe2\x1b\xcc\xac\x16\x39\x79\xb9\x9f\x7f\x5a\x8e\x86\xf1\x87\x0f\xb9\x8e", 32) != 0)
-                return FALSE;
-            memcpy(g_layout, g_real_layout, sizeof g_layout);
-        } else {
-            memcpy(g_layout, g_test_layout, sizeof g_layout);
-        }
+        if (GetFileAttributesW(script) != INVALID_FILE_ATTRIBUTES && !supported_script(script))
+            return FALSE;
+        memcpy(g_layout, g_real_layout, sizeof g_layout);
         if (GetEnvironmentVariableW(L"FVP_TEST_BAD_LAYOUT", name, MAX_PATH) > 0)
             memset(g_layout, 0, sizeof g_layout);
         return ensure_dir(g_state_dir);
     }
 #endif
-    if (!hash_file_w(script, digest, NULL, &script_size) || script_size != 4787586ULL ||
-        memcmp(digest, "\x6c\x9d\x8c\x50\xf2\xfa\x59\xdb\xfe\x91\x80\x52\x8a\xa9\xe2\x1b\xcc\xac\x16\x39\x79\xb9\x9f\x7f\x5a\x8e\x86\xf1\x87\x0f\xb9\x8e", 32) != 0)
-        return FALSE;
-    if (SHGetFolderPathW(NULL, 5, NULL, 0, docs) != S_OK ||
-        SHGetFolderPathW(NULL, 0x1c, NULL, 0, local) != S_OK)
+    if (!supported_script(script)) return FALSE;
+    if (SHGetFolderPathW(NULL, CSIDL_PERSONAL, NULL, 0, docs) != S_OK ||
+        SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, local) != S_OK ||
+        wcslen(docs) + ARRAYSIZE(SAVE_FOLDER) >= MAX_PATH ||
+        wcslen(local) + ARRAYSIZE(HISTORY_FOLDER) >= MAX_PATH)
         return FALSE;
     {
         wchar_t raw[MAX_PATH];
-        swprintf(raw, MAX_PATH, L"%ls\\FAVORITE\\Hoshizora no Memoria HD", docs);
+        swprintf(raw, MAX_PATH, L"%ls\\" SAVE_FOLDER, docs);
         if (!normalize_full(raw, g_save_root)) return FALSE;
     }
-    swprintf(g_state_dir, MAX_PATH, L"%ls\\FVP-Text-Jump\\Steam-715580\\zh-CN\\6c9d8c50", local);
+    swprintf(g_state_dir, MAX_PATH, L"%ls\\" HISTORY_FOLDER, local);
     if (!ensure_dir(g_state_dir)) return FALSE;
     memcpy(g_layout, g_real_layout, sizeof g_layout);
     return TRUE;

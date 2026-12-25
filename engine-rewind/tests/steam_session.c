@@ -10,7 +10,15 @@
 /* Compile the shipping service client and slot adapter in this test unit so
    the test can observe their private lifetime and transfer of ownership. */
 #include "service_client.c"
+#ifdef FVP_STEAM_EH
+/* Keep the synthetic host independent of the test machine's system locale. */
+static UINT mock_acp = 936;
+#define GetACP() mock_acp
+#endif
 #include "steam_adapter.c"
+#ifdef FVP_STEAM_EH
+#undef GetACP
+#endif
 
 /* The beta.2 host keeps a parent pointer in the image, not the VM itself. */
 enum { ENGINE_OFFSET = 0x45c };
@@ -38,7 +46,11 @@ static int last_error;
 static unsigned char *fiber;
 static const RewindCallbacks *callbacks;
 static const RewindProfile *profile;
-static RewindLayout test_layout = {1, 3067, {400, 445, 490, 535, 580}, 800, 964, 987, 984};
+#ifdef FVP_STEAM_EH
+static RewindLayout test_layout = {2, 3450, {549197, 549237, 549277, 549317, 549357}, 549990, 977, 988, 985};
+#else
+static RewindLayout test_layout = {2, 3067, {525772, 525812, 525852, 525892, 525932}, 526565, 976, 987, 984};
+#endif
 
 static void __cdecl report(int level, const char *s) {
     if (level >= HOSHI_LOG_WARN) {
@@ -69,7 +81,8 @@ static int __thiscall hit_test(void *self, int id, int flag) {
 }
 static void frame(void) { ((RenderFrame)callbacks->render)(engine, 0, 0); }
 
-static void check_registration(const wchar_t *root, int failure) {
+static void check_registration(const wchar_t *root, const char *mode) {
+    int failure = atoi(mode + 1);
     /* This is data only. Verify activation in a standalone test process.
        No bytes from a game are mapped and no call site is executed. */
     unsigned char *base = VirtualAlloc(NULL, 0x82000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -97,8 +110,15 @@ static void check_registration(const wchar_t *root, int failure) {
     ++base[129];
     CHECK(!calls_match(base, &call, 1));
     entries[1].callback = base + 0x3b9c0;
+#ifdef FVP_STEAM_EH
+    memcpy(base + 0x4d0de, "\xff\x15", 2);
+    memcpy(base + 0x5dbb4, "*.hcb\0\0", 8);
+    base[0x2d22e] = base[0x44364] = 0x86;
+    memcpy(base + 0x43b68, "\x33\xc0", 2);
+#else
     base[0x4d0df] = 0xa8;
     memcpy(base + 0x5dbb4, "scn.hcb", 8);
+#endif
     const GameCall original[] = {
         {0x3f795, 0x38d20, NULL}, {0x3f7d2, 0x3de90, NULL}, {0x3eed7, 0x344c0, NULL},
         {0x3f821, 0x33fb0, NULL}, {0x3d350, 0x384d0, NULL}, {0x3d7b4, 0x384d0, NULL}
@@ -108,9 +128,21 @@ static void check_registration(const wchar_t *root, int failure) {
         base[original[i].site] = 0xe8;
         memcpy(base + original[i].site + 1, &delta, 4);
     }
-    if (failure == 10) base[0x4d0df] = 0xa4;
+    if (!strcmp(mode, "E10")) base[0x4d0df] = 0xa4;
+#ifdef FVP_STEAM_EH
+    if (!strcmp(mode, "E10-locale")) mock_acp = 932;
+    if (!strcmp(mode, "E10-wildcard")) memcpy(base + 0x5dbb4, "scn.hcb", 8);
+#endif
     if (failure == 11) entries[2].argc = 1;
+#ifdef FVP_STEAM_EH
+    /* A still-installed host trigger must fail without touching any callback. */
+    if (failure == 12) {
+        uint32_t displacement = 0x9eda0 - 0x3f795 - 5;
+        memcpy(base + 0x3f796, &displacement, 4);
+    }
+#else
     if (failure == 12) base[0x3d7b4] = 0;
+#endif
     unsigned char saved[0x3000];
     memcpy(saved, base + 0x3d000, sizeof saved);
     BOOL ok = steam_attach(base, root, report);
@@ -222,7 +254,7 @@ int main(int argc, char **argv) {
     engine = parent + ENGINE_OFFSET;
     CHECK(SetEnvironmentVariableA("FVP_BENCH_PIPE", "wrong-session") && !memory_enabled());
     if (argv[1][0] == 'E') {
-        check_registration(root, atoi(argv[1]+1));
+        check_registration(root, argv[1]);
         free(parent);
         return 0;
     }
@@ -230,21 +262,22 @@ int main(int argc, char **argv) {
     *(const char **)(engine + PROJECT_PATH) = "profile";
     *(Value **)(engine + 0x68dfbc) = globals;
     *(HistoryRow **)(engine + 0x6a49c8) = rows;
-    globals[964] = (Value){.type = 2, .value = 1};
-    globals[987] = (Value){.type = 6, .value = 0};
-    globals[984] = (Value){.type = 6, .value = 1};
-    profile = rewind_profile("HoshiMemo_HD.exe");
+    globals[test_layout.selected] = (Value){.type = 2, .value = 1};
+    globals[test_layout.slots] = (Value){.type = 6, .value = 0};
+    globals[test_layout.ages] = (Value){.type = 6, .value = 1};
+    profile = rewind_profile(GAME_EXE);
     CHECK(profile && !rewind_profile("unknown.exe"));
     logger = report;
     const RewindEngine mock = {mock_input, mock_syscall, mock_syscall, mock_render,
                                mock_capture, lookup, hit_test, &parent};
     RewindLayout bad = test_layout;
-    bad.ages = 3067;
+    bad.ages = test_layout.globals;
     CHECK(!rewind_init(mock, profile, &bad, &host, FALSE));
     CHECK(!rewind_init(rewind_bindings(NULL), profile, &test_layout, &host, FALSE));
     callbacks = rewind_init(mock, profile, &test_layout, &host, FALSE);
     CHECK(callbacks && !rewind_init(mock, profile, &test_layout, &host, FALSE));
     CHECK(steam_start(root, report) && steam_active());
+    CHECK(memory_read_layout(&decoded, sizeof decoded) && !memcmp(&decoded, &test_layout, sizeof decoded));
     const char *path = "profile/save/s001.bin";
     if (!strcmp(argv[1], "save")) {
         for (int i = 1; i <= 40; ++i) capture_line(i);

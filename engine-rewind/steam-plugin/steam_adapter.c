@@ -1,7 +1,8 @@
-/* Only for the pinned 32-bit Steam HD engine and the beta.2 base scn.hcb.
+/* Only for the pinned 32-bit Steam HD engine and ordinary Chinese script.
    PostInit runs after VM registration. Bind the existing history records,
    leaving their startup constructors and global Windows file APIs alone. */
 #include "plugin.h"
+#include "edition.h"
 #include "snapshot_memory.h"
 #include <stdio.h>
 #include <string.h>
@@ -126,7 +127,15 @@ static BOOL vm_matches(unsigned char *base, VmCall **out) {
 }
 
 BOOL steam_attach(unsigned char *base, const wchar_t *game, PortLog log) {
-    if (base[0x4d0df] != 0xa8 || memcmp(base + 0x5dbb4, "scn.hcb", 8)) {
+#ifdef FVP_STEAM_EH
+    /* EH keeps the wildcard and calls GetACP. Init checked the actual selected HCB. */
+    BOOL chinese = GetACP() == 936 && !memcmp(base + 0x4d0de, "\xff\x15", 2) &&
+        !memcmp(base + 0x5dbb4, "*.hcb\0\0", 8) && base[0x2d22e] == 0x86 &&
+        base[0x44364] == 0x86 && !memcmp(base + 0x43b68, "\x33\xc0", 2);
+#else
+    BOOL chinese = base[0x4d0df] == 0xa8 && !memcmp(base + 0x5dbb4, "scn.hcb", 8);
+#endif
+    if (!chinese) {
         log(HOSHI_LOG_ERROR, "E10 Chinese script/encoding not active. Skipped.");
         return FALSE;
     }
@@ -156,7 +165,7 @@ BOOL steam_attach(unsigned char *base, const wchar_t *game, PortLog log) {
     RewindLayout layout;
     const RewindCallbacks *core = NULL;
     if (memory_read_layout(&layout, sizeof layout))
-        core = rewind_init(rewind_bindings(base), rewind_profile("Hoshimemo_HD.exe"), &layout, &host, FALSE);
+        core = rewind_init(rewind_bindings(base), rewind_profile(GAME_EXE), &layout, &host, FALSE);
     if (!core) {
         steam_cancel();
         log(HOSHI_LOG_ERROR, "E15 Unverified HCB history layout. Rewind disabled.");

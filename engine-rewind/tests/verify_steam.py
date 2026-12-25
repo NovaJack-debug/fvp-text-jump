@@ -1,8 +1,10 @@
 """Windows integration checks. Never launch a game or use the user's save folder."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import sqlite3
 import struct
@@ -19,11 +21,13 @@ import build_plugin as build
 from prepare_game import image_layout
 
 
-def static_layout(exe, script):
+def static_layout(exe, script, edition="main"):
     raw = exe.read_bytes()
     header, u32, off = image_layout(raw)
     assert u32(header+28) == 0x400000
-    for site, target in ((0x3f795, 0x38d20), (0x3f7d2, 0x3de90), (0x3eed7, 0x344c0),
+    # The EH host restores 0x38d20 at runtime, before plugin PostInit.
+    render = 0x9eda0 if edition == "eh" else 0x38d20
+    for site, target in ((0x3f795, render), (0x3f7d2, 0x3de90), (0x3eed7, 0x344c0),
                          (0x3f821, 0x33fb0), (0x3d350, 0x384d0), (0x3d7b4, 0x384d0)):
         assert raw[off(site)] == 0xe8
         assert (site + 5 + u32(off(site+1))) & 0xffffffff == target
@@ -45,16 +49,16 @@ def static_layout(exe, script):
     print("Steam PE and Chinese VM registration layout OK")
 
 
-def build_probe(zig, output, cwd):
-    subprocess.run(build.compiler(zig) + ["-s", "-o", str(output),
+def build_probe(zig, output, cwd, edition):
+    subprocess.run(build.compiler(zig, edition) + ["-s", "-o", str(output),
                    str(TESTS / "check_plugin_abi.c"), "-lshell32"], check=True, cwd=cwd)
 
 
-def check_abi(folder, exe, script, legacy, probe):
+def check_abi(folder, exe, script, legacy, probe, edition):
     before = {p: hashlib.sha256(p.read_bytes()).digest() for p in (exe, script, legacy) if p}
-    static_layout(exe, script)
-    target = folder / "scn.hcb"
-    image = folder / "HoshiMemo_HD.exe"
+    static_layout(exe, script, edition)
+    target = folder / build.descriptor(edition)["script_regions"]["file"]
+    image = folder / ("HoshimemoEH_HD.exe" if edition == "eh" else "HoshiMemo_HD.exe")
 
     def check(code):
         subprocess.run([str(probe), str(folder), str(code)], check=True, timeout=15)
@@ -83,17 +87,17 @@ def check_abi(folder, exe, script, legacy, probe):
     assert not (folder/"profile").exists()
     assert all(hashlib.sha256(p.read_bytes()).digest() == digest for p, digest in before.items())
 
-def check_session(zig, folder):
+def check_session(zig, folder, edition):
     runtime = folder / "plugin" / build.RUNTIME
     # Replace the packaged service with a test build that can redirect its
     # profile/state directories and simulate an invalid layout. The temporary
     # package copy is discardable; no user profile or game folder is touched.
-    build.compile_service(zig, runtime / build.SERVICE, test=True)
+    build.compile_service(zig, runtime / build.SERVICE, test=True, edition=edition)
     (folder/"test-only.flag").touch()
     saves = folder/"profile/save"
     saves.mkdir(parents=True)
     runner = folder/"session.exe"
-    subprocess.run(build.compiler(zig) + ["-s", "-o", runner, TESTS/"steam_session.c",
+    subprocess.run(build.compiler(zig, edition) + ["-s", "-o", runner, TESTS/"steam_session.c",
                    build.ENGINE/"engine_rewind.c", build.ENGINE/"profiles.c",
                    "-luser32", "-lbcrypt"], check=True, cwd=folder)
     env = os.environ.copy()
@@ -102,7 +106,10 @@ def check_session(zig, folder):
     bad_env = env.copy()
     bad_env["FVP_TEST_BAD_LAYOUT"] = "1"
     save = saves / "s001.bin"
-    for mode in ("E10", "E11", "E12", "E0"):
+    modes = ("E10", "E11", "E12", "E0")
+    if edition == "eh":
+        modes += ("E10-locale", "E10-wildcard")
+    for mode in modes:
         subprocess.run([runner, mode], cwd=folder, timeout=15, check=True, env=env)
     for mode in ("save", "restore", "unavailable", "changed"):
         if mode == "changed":
@@ -150,28 +157,50 @@ def main():
     parser.add_argument("--exe", type=Path)
     parser.add_argument("--script", type=Path)
     parser.add_argument("--legacy", type=Path)
+    parser.add_argument("--edition", choices=build.EDITIONS, default="main")
     args = parser.parse_args()
     if not __debug__:
         parser.error("Enable assertions to run tests")
-    if bool(args.exe) != bool(args.script) or (args.legacy and not args.exe):
-        parser.error("Use --exe and --script together, optionally with --legacy")
+    if (args.exe and not args.script) or (args.legacy and not args.exe):
+        parser.error("--exe requires --script, --legacy requires both")
+    edition = args.edition
+    data = build.descriptor(edition)
+    script_name = data["script_regions"]["file"]
+    if args.script:
+        raw = args.script.read_bytes()
+        assert len(raw) == data["size"] and hashlib.sha256(raw).hexdigest() == data["hash"]
+        for region in data["script_regions"]["regions"].values():
+            span = raw[int(region["start"], 16):int(region["end"], 16)]
+            assert hashlib.sha256(span).hexdigest() == region["sha256"]
     with tempfile.TemporaryDirectory(prefix="FVP Plugin ") as tmp, ZipFile(args.package) as package:
         assert package.testzip() is None
         assert not any(s.lower().endswith((".bin", ".hcb", ".sqlite3")) for s in package.namelist())
+        runtime = "plugin/" + build.RUNTIME + "/"
+        assert json.loads(package.read(runtime + "rewind.json")) == data
+        for name in ("plugin/" + build.DLL, runtime + build.SERVICE):
+            assert data["hash"].encode("ascii") in package.read(name)
         zig = args.zig.resolve(strict=True)
         probe = Path(tmp) / "check_plugin_abi.exe"
-        build_probe(zig, probe, Path(tmp))
+        build_probe(zig, probe, Path(tmp), edition)
         if args.exe:
             fixture = Path(tmp)/"ABI 测试"
             package.extractall(fixture)
-            check_abi(fixture, args.exe, args.script, args.legacy, probe)
+            check_abi(fixture, args.exe, args.script, args.legacy, probe, edition)
         folder = Path(tmp)/"session"
         package.extractall(folder)
+        # Exercise the shipped service before replacing it with the test build.
+        # An invalid script must fail before resolving any user profile paths.
+        bad = folder / script_name
+        bad.write_bytes(bytes(data["size"]))
+        result = subprocess.run([folder/runtime/build.SERVICE, secrets.token_hex(16),
+                                 str(os.getpid())], cwd=folder, timeout=15)
+        assert result.returncode == 13
+        bad.unlink()
         if args.script:
-            shutil.copyfile(args.script, folder/"scn.hcb")
+            shutil.copyfile(args.script, folder/script_name)
         if not args.exe:
             subprocess.run([str(probe), str(folder), "4"], check=True, timeout=15)
-        check_session(zig, folder)
+        check_session(zig, folder, edition)
 
 
 if __name__ == "__main__":

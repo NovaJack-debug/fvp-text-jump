@@ -1,0 +1,44 @@
+{
+  "schema": "rfvp-rewind/3",
+  "kind": "plain",
+  "hash": "86aa7e7d30b083114d88cf5599677384065b32711bb6bc92870d1c6374cb680e",
+  "original": "86aa7e7d30b083114d88cf5599677384065b32711bb6bc92870d1c6374cb680e",
+  "size": 1844086,
+  "start": 0,
+  "length": 0,
+  "edits": [],
+  "targets": [],
+  "implementation": {
+    "id": "fvp-text-jump-steam-eh",
+    "version": "0.1.0-beta.1"
+  },
+  "game": "hoshimemo-eh-steam",
+  "script_version": "sha256-86aa7e7d30b08311",
+  "script_regions": {
+    "file": "HoshimemoEH_HD.hcb",
+    "algorithm": "sha256",
+    "regions": {
+      "dialogue": {
+        "start": "0x548B8",
+        "end": "0x551E2",
+        "sha256": "2f3a9df8f3f5c119b36b70636e37cff568de453983adc1dac65ba79a9811075c"
+      },
+      "history": {
+        "start": "0x85DFA",
+        "end": "0x864F7",
+        "sha256": "dec0471bc998038c26cd7a4db2b0dcee97ae09642c211da55dcd2f70fc1dee6d"
+      },
+      "metadata": {
+        "start": "0x1B4F2B",
+        "end": "0x1B573A",
+        "sha256": "54e1afaeefb2925237ea02c6cb760bd25f5bd4a228b4e2552a0ab619f4eeb230"
+      }
+    }
+  },
+  "plugin": {
+    "interface": "HoshiPlugin",
+    "abi_version": 1,
+    "arch": "x86",
+    "host_version": "0.2.0-beta.1"
+  }
+}

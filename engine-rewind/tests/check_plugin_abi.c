@@ -1,3 +1,4 @@
+#include "edition.h"
 /* Exercise the packaged x86 DLL from a 32-bit test process, without a game. */
 #include <windows.h>
 #include <shellapi.h>
@@ -65,8 +66,8 @@ int main(void) {
 
     char api_game[PATH_CHARS], api_exe[PATH_CHARS], api_script[PATH_CHARS];
     snprintf(api_game, sizeof api_game, "%s", game);
-    snprintf(api_exe, sizeof api_exe, "%s\\HoshiMemo_HD.exe", game);
-    snprintf(api_script, sizeof api_script, "%s\\scn.hcb", game);
+    snprintf(api_exe, sizeof api_exe, "%s\\" GAME_EXE, game);
+    snprintf(api_script, sizeof api_script, "%s\\" SCRIPT_NAME, game);
     Api api = {1, (uint32_t)sizeof(Api), api_game, api_exe, api_script, 0x400000, record_log};
 
     post();
