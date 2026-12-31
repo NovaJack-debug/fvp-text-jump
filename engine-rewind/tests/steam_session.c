@@ -227,7 +227,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     fiber = engine + 0x68dfc0;
-    *(const char **)(engine + PROJECT_PATH) = "profile";
+    *(const char **)(parent + PROJECT_PATH) = "profile";
     *(Value **)(engine + 0x68dfbc) = globals;
     *(HistoryRow **)(engine + 0x6a49c8) = rows;
     globals[964] = (Value){.type = 2, .value = 1};
@@ -282,7 +282,7 @@ int main(int argc, char **argv) {
     } else if (!strcmp(argv[1], "unavailable")) {
         CHECK(memory_prepare_load(39));
         memory_finish_load();
-        *(const char **)(engine + PROJECT_PATH) = NULL;
+        *(const char **)(parent + PROJECT_PATH) = NULL;
         engine[0xfcb] = 1;
         frame();
         engine[0xfcb] = 0;

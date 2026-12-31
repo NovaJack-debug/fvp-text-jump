@@ -1,8 +1,8 @@
 {
   "schema": "rfvp-rewind/3",
   "kind": "plain",
-  "hash": "6c9d8c50f2fa59dbfe9180528aa9e21bccac163979b99f7f5a8e86f1870fb98e",
-  "original": "6c9d8c50f2fa59dbfe9180528aa9e21bccac163979b99f7f5a8e86f1870fb98e",
+  "hash": "7261b3d0c6dd50c724522653f90b1e556d91d158ce9e10b4783744c197f4fff8",
+  "original": "7261b3d0c6dd50c724522653f90b1e556d91d158ce9e10b4783744c197f4fff8",
   "size": 4787586,
   "start": 0,
   "length": 0,
@@ -13,7 +13,7 @@
     "version": "0.1.0-beta.3"
   },
   "game": "hoshimemo-steam",
-  "script_version": "sha256-6c9d8c50f2fa59db",
+  "script_version": "sha256-7261b3d0c6dd50c7",
   "script_regions": {
     "file": "scn.hcb",
     "algorithm": "sha256",

@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /* ABI v1, x86 cdecl. See Madao-1639/Hoshizora_no_Memoria_CN_HD_Port
-   v0.2.0-beta.2, include/hoshi_plugin.h. The host owns all input strings. */
+   v0.2.1, include/hoshi_plugin.h. The host owns all input strings. */
 typedef struct {
     uint32_t abi_version, struct_size;
     const char *game_dir, *exe_path, *scn_path;

@@ -64,7 +64,8 @@ static void __thiscall write_slot(void *self, const char *path) {
 static void __thiscall drop_slot(void *self, int slot) {
     ((DropSlot)(game_image + 0x384d0))(self, slot);
     if ((unsigned)slot >= 800 || !steam_active()) return;
-    const char *root = *(const char **)(engine + PROJECT_PATH);
+    unsigned char *owner = *(unsigned char **)(game_image + 0x81368);
+    const char *root = owner ? *(const char **)(owner + PROJECT_PATH) : NULL;
     char path[MAX_PATH];
     int n = root ? snprintf(path, sizeof path, "%s/save/s%03d.bin", root, slot) : -1;
     if (n > 0 && n < MAX_PATH) ordinary_history('X', slot, path);
