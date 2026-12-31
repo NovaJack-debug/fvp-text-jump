@@ -102,6 +102,8 @@ CHS 的脚本文本使用 CP932 字节和定制字体。直接以 GBK 解码会�
 
 转换只作用于新快照的预览标签，保留原剧本文字、历史索引和存档正文。测试版已保存的乱码标签不会自动重建。[映射表](../engine-rewind/hoshimemo-engine-rewind/chs_labels.h) · [标签转换](../engine-rewind/hoshimemo-engine-rewind/engine_rewind.c)
 
+提示：启用回跳后游戏内 F7 由快照列表占用，与引擎自带的 File Load 快捷键冲突；普通读档请使用游戏菜单或存档界面的 Load 入口。
+
 ## 从一句台词到回跳点
 
 安装器核对所选配置中的引擎、脚本和汉化组件，调整引擎 EXE 的导入表。中文启动脚本启动快照服务并调用汉化加载器。引擎加载补丁 DLL 时校验挂接点原值。中文脚本内容保持原样，脚本按上面的规则校验。[安装器](../engine-rewind/install.py) · [引擎适配与哈希](../engine-rewind/hoshimemo-engine-rewind/engine_lab.py)
