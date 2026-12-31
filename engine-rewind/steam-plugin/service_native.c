@@ -1231,7 +1231,7 @@ static BOOL setup_paths(const wchar_t *exe) {
         if (GetFileAttributesW(script) != INVALID_FILE_ATTRIBUTES) {
             if (!hash_file_w(script, digest, NULL, &script_size) ||
                 script_size != 4787586ULL ||
-                memcmp(digest, "\x6c\x9d\x8c\x50\xf2\xfa\x59\xdb\xfe\x91\x80\x52\x8a\xa9\xe2\x1b\xcc\xac\x16\x39\x79\xb9\x9f\x7f\x5a\x8e\x86\xf1\x87\x0f\xb9\x8e", 32) != 0)
+                memcmp(digest, "\x72\x61\xb3\xd0\xc6\xdd\x50\xc7\x24\x52\x26\x53\xf9\x0b\x1e\x55\x6d\x91\xd1\x58\xce\x9e\x10\xb4\x78\x37\x44\xc1\x97\xf4\xff\xf8", 32) != 0)
                 return FALSE;
             memcpy(g_layout, g_real_layout, sizeof g_layout);
         } else {
@@ -1243,7 +1243,7 @@ static BOOL setup_paths(const wchar_t *exe) {
     }
 #endif
     if (!hash_file_w(script, digest, NULL, &script_size) || script_size != 4787586ULL ||
-        memcmp(digest, "\x6c\x9d\x8c\x50\xf2\xfa\x59\xdb\xfe\x91\x80\x52\x8a\xa9\xe2\x1b\xcc\xac\x16\x39\x79\xb9\x9f\x7f\x5a\x8e\x86\xf1\x87\x0f\xb9\x8e", 32) != 0)
+        memcmp(digest, "\x72\x61\xb3\xd0\xc6\xdd\x50\xc7\x24\x52\x26\x53\xf9\x0b\x1e\x55\x6d\x91\xd1\x58\xce\x9e\x10\xb4\x78\x37\x44\xc1\x97\xf4\xff\xf8", 32) != 0)
         return FALSE;
     if (SHGetFolderPathW(NULL, 5, NULL, 0, docs) != S_OK ||
         SHGetFolderPathW(NULL, 0x1c, NULL, 0, local) != S_OK)
@@ -1253,7 +1253,7 @@ static BOOL setup_paths(const wchar_t *exe) {
         swprintf(raw, MAX_PATH, L"%ls\\FAVORITE\\Hoshizora no Memoria HD", docs);
         if (!normalize_full(raw, g_save_root)) return FALSE;
     }
-    swprintf(g_state_dir, MAX_PATH, L"%ls\\FVP-Text-Jump\\Steam-715580\\zh-CN\\6c9d8c50", local);
+    swprintf(g_state_dir, MAX_PATH, L"%ls\\FVP-Text-Jump\\Steam-715580\\zh-CN\\7261b3d0", local);
     if (!ensure_dir(g_state_dir)) return FALSE;
     memcpy(g_layout, g_real_layout, sizeof g_layout);
     return TRUE;
