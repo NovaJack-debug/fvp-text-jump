@@ -272,7 +272,9 @@ static void __thiscall render_frame(void *self, int elapsed, int flags) {
     }
     if (pending_restore >= 0 && !engine[LOAD_PENDING]) {
         char path[MAX_PATH];
-        const char *directory = *(const char **)(engine + PROJECT_PATH);
+        unsigned char *owner = *native.owner;
+        /* PROJECT_PATH is a field of the parent object G, not the +0x45C VM subobject. */
+        const char *directory = owner ? *(const char **)(owner + PROJECT_PATH) : NULL;
         int n = directory ? snprintf(path, sizeof path, "%s/save/s%03d.bin", directory, pending_restore) : -1;
         if (n <= 0 || n >= MAX_PATH || !ordinary_history('L', pending_restore, path)) {
             memset(history_tags, 0, sizeof history_tags);
